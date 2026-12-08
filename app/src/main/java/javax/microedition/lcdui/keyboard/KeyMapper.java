@@ -1,6 +1,7 @@
 /*
  *  Copyright 2018 Nikita Shakarun
  *  Copyright 2021 Yury Kharchenko
+ *  Copyright 2023 Cansor
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -18,8 +19,10 @@
 package javax.microedition.lcdui.keyboard;
 
 import android.util.SparseIntArray;
+import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import androidx.collection.SparseArrayCompat;
 
@@ -32,10 +35,28 @@ public class KeyMapper {
 	public static final int SE_KEY_SPECIAL_GAMING_A = -13;
 	public static final int SE_KEY_SPECIAL_GAMING_B = -14;
 
+	public static final int AXIS_RIGHT_STICK_UP = -101;
+	public static final int AXIS_RIGHT_STICK_DOWN = -102;
+	public static final int AXIS_RIGHT_STICK_LEFT = -103;
+	public static final int AXIS_RIGHT_STICK_RIGHT = -104;
+	public static final int AXIS_LEFT_TRIGGER = -105;
+	public static final int AXIS_RIGHT_TRIGGER = -106;
+
+	public static final int STICK_UP = 1;
+	public static final int STICK_DOWN = 2;
+	public static final int STICK_LEFT = 4;
+	public static final int STICK_RIGHT = 8;
+	public static final int TRIGGER_LEFT = 16;
+	public static final int TRIGGER_RIGHT = 32;
+
+	private static final float STICK_THRESHOLD = 0.5f;
+	private static final float TRIGGER_THRESHOLD = 0.5f;
+
 	private static final int DEFAULT_LAYOUT = 0;
 	private static final int SIEMENS_LAYOUT = 1;
 	private static final int MOTOROLA_LAYOUT = 2;
-	private static final int CUSTOM_LAYOUT = 3;
+	public static final int CUSTOM_LAYOUT = 3;
+	private static final int NOKIA_E62_LAYOUT = 4;
 
 	private static final int SIEMENS_KEY_UP = -59;
 	private static final int SIEMENS_KEY_DOWN = -60;
@@ -50,6 +71,18 @@ public class KeyMapper {
 	private static final int MOTOROLA_KEY_FIRE = -20;
 	private static final int MOTOROLA_KEY_SOFT_LEFT = -21;
 	private static final int MOTOROLA_KEY_SOFT_RIGHT = -22;
+	private static final int NOKIA_E62_KEY_NUM0 = 109;
+	private static final int NOKIA_E62_KEY_NUM1 = 114;
+	private static final int NOKIA_E62_KEY_NUM2 = 116;
+	private static final int NOKIA_E62_KEY_NUM3 = 121;
+	private static final int NOKIA_E62_KEY_NUM4 = 102;
+	private static final int NOKIA_E62_KEY_NUM5 = 103;
+	private static final int NOKIA_E62_KEY_NUM6 = 104;
+	private static final int NOKIA_E62_KEY_NUM7 = 118;
+	private static final int NOKIA_E62_KEY_NUM8 = 98;
+	private static final int NOKIA_E62_KEY_NUM9 = 110;
+	private static final int NOKIA_E62_KEY_STAR = 117;
+	private static final int NOKIA_E62_KEY_POUND = 106;
 
 	private static final SparseArrayCompat<String> keyCodeToKeyName = new SparseArrayCompat<>();
 	private static final SparseIntArray keyCodeToCustom = new SparseIntArray();
@@ -93,7 +126,8 @@ public class KeyMapper {
 		mapGameAction(GAME_D, KEY_POUND);
 	}
 
-	private static void remapKeys() {
+	private static void remapKeys(ProfileModel params) {
+		keyCodeToCustom.clear();
 		if (layoutType == SIEMENS_LAYOUT) {
 			keyCodeToCustom.put(KEY_LEFT, SIEMENS_KEY_LEFT);
 			keyCodeToCustom.put(KEY_RIGHT, SIEMENS_KEY_RIGHT);
@@ -135,6 +169,43 @@ public class KeyMapper {
 			mapKeyCode(MOTOROLA_KEY_FIRE, FIRE, "SELECT");
 			mapKeyCode(MOTOROLA_KEY_SOFT_LEFT, 0, "SOFT1");
 			mapKeyCode(MOTOROLA_KEY_SOFT_RIGHT, 0, "SOFT2");
+		} else if (layoutType == NOKIA_E62_LAYOUT) {
+			keyCodeToCustom.put(KEY_NUM0, NOKIA_E62_KEY_NUM0);
+			keyCodeToCustom.put(KEY_NUM1, NOKIA_E62_KEY_NUM1);
+			keyCodeToCustom.put(KEY_NUM2, NOKIA_E62_KEY_NUM2);
+			keyCodeToCustom.put(KEY_NUM3, NOKIA_E62_KEY_NUM3);
+			keyCodeToCustom.put(KEY_NUM4, NOKIA_E62_KEY_NUM4);
+			keyCodeToCustom.put(KEY_NUM5, NOKIA_E62_KEY_NUM5);
+			keyCodeToCustom.put(KEY_NUM6, NOKIA_E62_KEY_NUM6);
+			keyCodeToCustom.put(KEY_NUM7, NOKIA_E62_KEY_NUM7);
+			keyCodeToCustom.put(KEY_NUM8, NOKIA_E62_KEY_NUM8);
+			keyCodeToCustom.put(KEY_NUM9, NOKIA_E62_KEY_NUM9);
+			keyCodeToCustom.put(KEY_STAR, NOKIA_E62_KEY_STAR);
+			keyCodeToCustom.put(KEY_POUND, NOKIA_E62_KEY_POUND);
+		} else if (layoutType == CUSTOM_LAYOUT) {
+			SparseIntArray customKeys = params.keyCodeMap;
+			if (customKeys == null) {
+				return;
+			}
+			for (int i = 0, size = customKeys.size(); i < size; i++) {
+				int defaultKeyCode = customKeys.keyAt(i);
+				int keyCode = customKeys.valueAt(i);
+				if (defaultKeyCode == keyCode) {
+					continue;
+				}
+				keyCodeToCustom.put(defaultKeyCode, keyCode);
+				String name = getKeyName(defaultKeyCode);
+				if (name != null) {
+					keyCodeToKeyName.put(keyCode, name);
+				}
+				int gameAction = keyCodeToGameAction.get(defaultKeyCode, 0);
+				if (gameAction != 0) {
+					keyCodeToGameAction.put(keyCode, gameAction);
+					if (gameActionToKeyCode.get(gameAction, 0) == defaultKeyCode) {
+						gameActionToKeyCode.put(gameAction, keyCode);
+					}
+				}
+			}
 		}
 	}
 
@@ -158,6 +229,108 @@ public class KeyMapper {
 		return event.getUnicodeChar() & KeyCharacterMap.COMBINING_ACCENT_MASK;
 	}
 
+	public static int convertAndroidKeyCode(int keyCode) {
+		return androidToMIDP.get(keyCode, 0);
+	}
+
+	public static boolean isGamepadEvent(MotionEvent event) {
+		return event.isFromSource(InputDevice.SOURCE_JOYSTICK);
+	}
+
+	public static int getRightStickMask(MotionEvent event) {
+		InputDevice device = event.getDevice();
+		int source = event.getSource();
+		int axisX = MotionEvent.AXIS_RX;
+		int axisY = MotionEvent.AXIS_RY;
+		if (device != null && !hasMotionRange(device, source, axisX)) {
+			// Some controllers report the right stick as Z/RZ
+			axisX = MotionEvent.AXIS_Z;
+			axisY = MotionEvent.AXIS_RZ;
+		}
+		return makeStickMask(event.getAxisValue(axisX), event.getAxisValue(axisY));
+	}
+
+	public static int getRightStickDirection(MotionEvent event) {
+		int mask = getRightStickMask(event);
+		if ((mask & STICK_UP) != 0) {
+			return AXIS_RIGHT_STICK_UP;
+		}
+		if ((mask & STICK_DOWN) != 0) {
+			return AXIS_RIGHT_STICK_DOWN;
+		}
+		if ((mask & STICK_LEFT) != 0) {
+			return AXIS_RIGHT_STICK_LEFT;
+		}
+		if ((mask & STICK_RIGHT) != 0) {
+			return AXIS_RIGHT_STICK_RIGHT;
+		}
+		return 0;
+	}
+
+	public static int getTriggerMask(MotionEvent event) {
+		int mask = 0;
+		if (isTriggerPressed(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
+			mask |= TRIGGER_LEFT;
+		}
+		if (isTriggerPressed(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
+			mask |= TRIGGER_RIGHT;
+		}
+		return mask;
+	}
+
+	public static int getTriggerDirection(MotionEvent event) {
+		int mask = getTriggerMask(event);
+		if ((mask & TRIGGER_LEFT) != 0) {
+			return AXIS_LEFT_TRIGGER;
+		}
+		if ((mask & TRIGGER_RIGHT) != 0) {
+			return AXIS_RIGHT_TRIGGER;
+		}
+		return 0;
+	}
+
+	private static boolean isTriggerPressed(MotionEvent event, int primaryAxis, int fallbackAxis) {
+		int axis = hasMotionRange(event, primaryAxis) ? primaryAxis : fallbackAxis;
+		return hasMotionRange(event, axis)
+				&& event.getAxisValue(axis) >= TRIGGER_THRESHOLD;
+	}
+
+	private static boolean hasMotionRange(MotionEvent event, int axis) {
+		InputDevice device = event.getDevice();
+		if (device == null) {
+			return false;
+		}
+		int source = event.getSource();
+		InputDevice.MotionRange range = device.getMotionRange(axis, source);
+		if (range == null) {
+			range = device.getMotionRange(axis);
+		}
+		return range != null && range.getMax() > range.getMin();
+	}
+
+	private static boolean hasMotionRange(InputDevice device, int source, int axis) {
+		InputDevice.MotionRange range = device.getMotionRange(axis, source);
+		if (range == null) {
+			range = device.getMotionRange(axis);
+		}
+		return range != null && range.getMax() > range.getMin();
+	}
+
+	private static int makeStickMask(float x, float y) {
+		int mask = 0;
+		if (y <= -STICK_THRESHOLD) {
+			mask |= STICK_UP;
+		} else if (y >= STICK_THRESHOLD) {
+			mask |= STICK_DOWN;
+		}
+		if (x <= -STICK_THRESHOLD) {
+			mask |= STICK_LEFT;
+		} else if (x >= STICK_THRESHOLD) {
+			mask |= STICK_RIGHT;
+		}
+		return mask;
+	}
+
 	public static int convertKeyCode(int keyCode) {
 		if (layoutType == DEFAULT_LAYOUT) {
 			return keyCode;
@@ -175,7 +348,7 @@ public class KeyMapper {
 			}
 		}
 		androidToMIDP = map;
-		remapKeys();
+		remapKeys(params);
 	}
 
 	public static int getKeyCode(int gameAction) {

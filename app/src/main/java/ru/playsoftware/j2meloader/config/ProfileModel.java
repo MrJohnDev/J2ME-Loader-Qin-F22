@@ -77,6 +77,9 @@ public class ProfileModel {
 	@SerializedName("GraphicsMode")
 	public int graphicsMode;
 
+	@SerializedName("M3GForceDisableLighting")
+	public boolean m3gForceDisableLighting;
+
 	@SerializedName("Shader")
 	public ShaderInfo shader;
 
@@ -157,8 +160,14 @@ public class ProfileModel {
 	@SerializedName("KeyMappings")
 	public SparseIntArray keyMappings;
 
+	@SerializedName("SoundBank")
+	public String soundBank;
+
 	@SerializedName("SystemProperties")
 	public String systemProperties;
+
+	@SerializedName("DisablePause")
+	public boolean disablePause;
 
 	@SuppressWarnings("unused") // Gson uses default constructor if present
 	public ProfileModel() {

@@ -60,9 +60,12 @@ public class FileSystemFileConnection implements FileConnection {
 
 	private static final char DIR_SEP = '/';
 	private static final String DIR_SEP_STR = "/";
+	// Service root mapped to the emulator data directory
+	private static final String ROOT_SYS = "sys/";
 	private static final String[] FC_ROOTS = {
 			"c:/",
 			"e:/",
+			ROOT_SYS,
 			"0:/",
 			"1:/",
 			"fs/MyStuff/",
@@ -118,12 +121,16 @@ public class FileSystemFileConnection implements FileConnection {
 		if (root.equalsIgnoreCase(FC_ROOTS[1])) {
 			return Config.getFsExternalDir();
 		}
+		if (root.equalsIgnoreCase(ROOT_SYS)) {
+			return Config.getDataDir();
+		}
 		return Config.getFsInternalDir();
 	}
 
 	private static String getRoot(String path) {
 		for (String root : FC_ROOTS) {
-			if (path.toLowerCase().startsWith(root))
+			// Case-insensitive match without lowercasing for "fs/MyStuff/"
+			if (path.regionMatches(true, 0, root, 0, root.length()))
 				return root;
 		}
 		int separator = path.indexOf(DIR_SEP);
@@ -142,13 +149,13 @@ public class FileSystemFileConnection implements FileConnection {
 	@Override
 	public long availableSize() {
 		throwClosed();
-		return file.getFreeSpace();
+		return new File(getFsRoot()).getUsableSpace();
 	}
 
 	@Override
 	public long totalSize() {
 		throwClosed();
-		return file.getTotalSpace();
+		return new File(getFsRoot()).getTotalSpace();
 	}
 
 	@Override

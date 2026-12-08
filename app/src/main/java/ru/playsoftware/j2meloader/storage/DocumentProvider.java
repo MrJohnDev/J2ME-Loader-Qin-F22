@@ -16,13 +16,16 @@
 
 package ru.playsoftware.j2meloader.storage;
 
+import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Point;
+import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.DocumentsContract.Root;
 import android.provider.DocumentsProvider;
@@ -38,7 +41,6 @@ import ru.playsoftware.j2meloader.R;
 import ru.playsoftware.j2meloader.config.Config;
 import ru.playsoftware.j2meloader.util.FileUtils;
 
-@RequiresApi(api = Build.VERSION_CODES.KITKAT)
 public class DocumentProvider extends DocumentsProvider {
 	private static final String ALL_MIME_TYPES = "*/*";
 
@@ -77,12 +79,8 @@ public class DocumentProvider extends DocumentsProvider {
 		row.add(Root.COLUMN_ROOT_ID, getDocIdForFile(baseDir));
 		row.add(Root.COLUMN_SUMMARY, null);
 
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-			row.add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE);
-		} else {
-			row.add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE |
-					Root.FLAG_SUPPORTS_IS_CHILD);
-		}
+		row.add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE |
+				Root.FLAG_SUPPORTS_IS_CHILD);
 
 		row.add(Root.COLUMN_TITLE, getContext().getString(R.string.app_name));
 		row.add(Root.COLUMN_DOCUMENT_ID, getDocIdForFile(baseDir));
@@ -105,9 +103,14 @@ public class DocumentProvider extends DocumentsProvider {
 									  String sortOrder) throws FileNotFoundException {
 		final MatrixCursor result = new MatrixCursor(resolveDocumentProjection(projection));
 		final File parent = getFileForDocId(parentDocumentId);
-		for (File file : parent.listFiles()) {
-			includeFile(result, null, file);
+		final File[] children = parent.listFiles();
+		if (children != null) {
+			for (File file : children) {
+				includeFile(result, null, file);
+			}
 		}
+		result.setNotificationUri(getContext().getContentResolver(),
+				DocumentsContract.buildChildDocumentsUri(getAuthority(), parentDocumentId));
 		return result;
 	}
 
@@ -149,9 +152,17 @@ public class DocumentProvider extends DocumentsProvider {
 			throws FileNotFoundException {
 		File parent = getFileForDocId(documentId);
 		File file = new File(parent.getPath(), displayName);
+		final boolean isDirectory = mimeType.equals(Document.MIME_TYPE_DIR);
+		if (file.exists()) {
+			if (file.isDirectory() == isDirectory && file.canWrite()) {
+				return getDocIdForFile(file);
+			}
+			throw new FileNotFoundException("Failed to create document with name " +
+					displayName + ": a document with the same name already exists in " + documentId);
+		}
 		try {
 			boolean wasNewFileCreated;
-			if (mimeType.equals(Document.MIME_TYPE_DIR)) {
+			if (isDirectory) {
 				wasNewFileCreated = file.mkdir();
 			} else {
 				wasNewFileCreated = file.createNewFile();
@@ -165,6 +176,7 @@ public class DocumentProvider extends DocumentsProvider {
 			throw new FileNotFoundException("Failed to create document with name " +
 					displayName + " and documentId " + documentId);
 		}
+		notifyChildrenChanged(parent);
 		return getDocIdForFile(file);
 	}
 
@@ -191,6 +203,7 @@ public class DocumentProvider extends DocumentsProvider {
 			throw new FileNotFoundException("Failed to rename document. Error: " + e.getMessage());
 		}
 
+		notifyChildrenChanged(sourceParentFile);
 		return getDocIdForFile(destFile);
 	}
 
@@ -206,6 +219,7 @@ public class DocumentProvider extends DocumentsProvider {
 		if (!deleteSucceeded) {
 			throw new FileNotFoundException("Failed to delete document with id " + documentId);
 		}
+		notifyChildrenChanged(file.getParentFile());
 	}
 
 	private String copyDocument(String sourceDocumentId, String sourceParentDocumentId,
@@ -229,6 +243,7 @@ public class DocumentProvider extends DocumentsProvider {
 			throw new FileNotFoundException("Failed to copy document: " + sourceDocumentId +
 					". " + e.getMessage());
 		}
+		notifyChildrenChanged(parent);
 		return getDocIdForFile(newFile);
 	}
 
@@ -291,16 +306,13 @@ public class DocumentProvider extends DocumentsProvider {
 
 		int flags = 0;
 		if (file.canWrite()) {
-			if (file.canWrite()) {
+			if (file.isDirectory()) {
 				flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
 			} else {
 				flags |= Document.FLAG_SUPPORTS_WRITE;
 			}
 			flags |= Document.FLAG_SUPPORTS_DELETE;
-
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-				flags |= Document.FLAG_SUPPORTS_RENAME;
-			}
+			flags |= Document.FLAG_SUPPORTS_RENAME;
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
 				flags |= Document.FLAG_SUPPORTS_MOVE;
 				flags |= Document.FLAG_SUPPORTS_COPY;
@@ -322,6 +334,22 @@ public class DocumentProvider extends DocumentsProvider {
 		row.add(Document.COLUMN_LAST_MODIFIED, file.lastModified());
 		row.add(Document.COLUMN_FLAGS, flags);
 		row.add(Document.COLUMN_ICON, R.mipmap.ic_launcher);
+	}
+
+	private void notifyChildrenChanged(File parent) {
+		if (parent == null) {
+			return;
+		}
+		Context context = getContext();
+		if (context == null) {
+			return;
+		}
+		Uri uri = DocumentsContract.buildChildDocumentsUri(getAuthority(), getDocIdForFile(parent));
+		context.getContentResolver().notifyChange(uri, null);
+	}
+
+	private String getAuthority() {
+		return getContext().getPackageName() + ".documentProvider";
 	}
 
 	private String getDocIdForFile(File file) {

@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat;
 import org.acra.ACRA;
 import org.acra.ErrorReporter;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -77,12 +78,13 @@ import ru.woesss.j2me.jar.Descriptor;
 
 public class MicroLoader {
 	private static final String TAG = MicroLoader.class.getName();
+	private static String soundBank;
 
+	ProfileModel params;
 	private final File appDir;
 	private final Context context;
 	private final String workDir;
 	private final String appDirName;
-	private ProfileModel params;
 
 	MicroLoader(Context context, String appPath) {
 		this.context = context;
@@ -108,19 +110,26 @@ public class MicroLoader {
 			FileUtils.clearDirectory(cacheDir);
 		}
 		File internalDriveDir = new File(Config.getFsInternalDir());
-		if (!internalDriveDir.exists()) {
-			internalDriveDir.mkdirs();
-		}
+		ensureDirectory(internalDriveDir);
 		File externalDriveDir = new File(Config.getFsExternalDir());
-		if (!externalDriveDir.exists()) {
-			externalDriveDir.mkdirs();
-		}
+		ensureDirectory(externalDriveDir);
+		File appDataDir = new File(Config.getDataDir(), appDirName);
+		ensureDirectory(new File(appDataDir, "private"));
+		ensureDirectory(new File(appDataDir, "cache"));
+		ensureDirectory(new File(externalDriveDir, Environment.DIRECTORY_PICTURES));
+		ensureDirectory(new File(externalDriveDir, Environment.DIRECTORY_MUSIC));
 		StrictMode.ThreadPolicy policy = new StrictMode.ThreadPolicy.Builder()
 				.permitNetwork()
 				.penaltyLog()
 				.build();
 		StrictMode.setThreadPolicy(policy);
 		return true;
+	}
+
+	private static void ensureDirectory(File dir) {
+		if (!dir.isDirectory() && !dir.mkdirs()) {
+			Log.w(TAG, "Can't create directory: " + dir);
+		}
 	}
 
 	LinkedHashMap<String, String> loadMIDletList() throws IOException {
@@ -183,14 +192,12 @@ public class MicroLoader {
 			} else if (!dexOptDir.mkdir()) {
 				throw new IOException("Can't create directory: [" + dexOptDir + ']');
 			}
-			if (SDK_INT >= UPSIDE_DOWN_CAKE) {
-				File dexCache = new File(dexOptDir, appDirName);
-				FilesKt.copyTo(dexSource, dexCache, true, ConstantsKt.DEFAULT_BUFFER_SIZE);
-				if (!dexCache.setReadOnly()) {
-					throw new IOException("Can't set readOnly flag for dex cache file");
-				}
-				dexSource = dexCache;
+			File dexCache = new File(dexOptDir, appDirName);
+			FilesKt.copyTo(dexSource, dexCache, true, ConstantsKt.DEFAULT_BUFFER_SIZE);
+			if (!dexCache.setReadOnly()) {
+				throw new IOException("Can't set readOnly flag for dex cache file");
 			}
+			dexSource = dexCache;
 			ClassLoader loader = new AppClassLoader(dexSource.getAbsolutePath(),
 					dexOptDir.getAbsolutePath(), context.getClassLoader(), appDir);
 			Log.i(TAG, "loadMIDletList main: " + mainClass + " from dex:" + dexSource.getPath());
@@ -214,19 +221,23 @@ public class MicroLoader {
 		final String country = defaultLocale.getCountry();
 		System.setProperty("microedition.locale", defaultLocale.getLanguage()
 				+ (country.length() == 2 ? "-" + country : ""));
-		// FIXME: 21.10.2020 Config.getDataDir() may be in different storage
-		final String primaryStoragePath = Environment.getExternalStorageDirectory().getPath();
-		String dataUri = "file:///c:" + Config.getDataDir().substring(primaryStoragePath.length()) + appDirName;
-		String musicUri = "file:///c:" + Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-				.getPath().substring(primaryStoragePath.length());
-		System.setProperty("fileconn.dir.cache", dataUri + "/cache");
-		System.setProperty("fileconn.dir.private", dataUri + "/private");
-		System.setProperty("fileconn.dir.music", musicUri);
+		// sys -> <emulatorDir>/data, e -> public storage
+		String dataUri = "file:///sys/" + appDirName;
+		System.setProperty("fileconn.dir.cache", dataUri + "/cache/");
+		System.setProperty("fileconn.dir.private", dataUri + "/private/");
+		System.setProperty("fileconn.dir.photos",
+				"file:///e:/" + Environment.DIRECTORY_PICTURES + "/");
+		System.setProperty("fileconn.dir.music",
+				"file:///e:/" + Environment.DIRECTORY_MUSIC + "/");
 		System.setProperty("user.home", Config.getFsInternalDir());
 	}
 
 	public int getOrientation() {
 		return params.orientation;
+	}
+
+	public boolean isPauseDisabled() {
+		return params.disablePause;
 	}
 
 	void setLimitFps(int fps) {
@@ -267,6 +278,7 @@ public class MicroLoader {
 			Canvas.setFilterBitmap(params.screenFilter);
 			EventQueue.setImmediate(params.immediateMode);
 			Canvas.setGraphicsMode(params.graphicsMode, params.parallelRedrawScreen);
+			Graphics3D.setUnlitTexturesWorkaround(params.m3gForceDisableLighting);
 			ShaderInfo shader = params.shader;
 			if (shader != null) {
 				shader.dir = workDir + Config.SHADERS_DIR;
@@ -280,6 +292,10 @@ public class MicroLoader {
 
 			KeyMapper.setKeyMapping(params);
 			Canvas.setHasTouchInput(params.touchInput);
+			File sb = new File(workDir + Config.SOUNDBANKS_DIR + params.soundBank);
+			if (sb.exists()) {
+				soundBank = sb.getPath();
+			}
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
@@ -300,8 +316,9 @@ public class MicroLoader {
 					if (!screenshotDir.exists() && !screenshotDir.mkdirs()) {
 						throw new IOException("Can't create directory: " + screenshotDir);
 					}
-					FileOutputStream out = new FileOutputStream(screenshotFile);
-					bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+					try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(screenshotFile))) {
+						bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+					}
 					return screenshotFile.getAbsolutePath();
 				})
 				.observeOn(AndroidSchedulers.mainThread())
@@ -318,5 +335,9 @@ public class MicroLoader {
 			return KeyEvent.KEYCODE_BACK;
 		}
 		return mappings.keyAt(i);
+	}
+
+	public static String getSoundBank() {
+		return soundBank;
 	}
 }
